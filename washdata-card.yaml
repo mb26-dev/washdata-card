@@ -23,6 +23,9 @@ variables:
   hide_maintenance: []
   # power above this (W) counts as heating
   heat_watts: 1000
+  # show Done as soon as the machine is quiet at the end, before WashData closes the cycle
+  done_watts: 9
+  done_progress: 95
 show_name: false
 show_icon: false
 show_state: false
@@ -61,17 +64,21 @@ custom_fields:
     const ACT = RUN || PAU;
     const FIN = st === 'finished';
     const ERR = ['interrupted','force_stopped'].includes(st);
-    const col = ERR ? '#F44336' : PAU ? '#FF9800' : FIN ? '#4CAF50' : ACT ? '#FFD700' : '#9E9E9E';
+    let col = ERR ? '#F44336' : PAU ? '#FF9800' : FIN ? '#4CAF50' : ACT ? '#FFD700' : '#9E9E9E';
     const progE = ent(V.program);
     const last = ent(V.last_energy);
     const lastA = last && last.attributes ? last.attributes : {};
     const prog = ACT && progE ? String(progE.state) : '';
     const detecting = ACT && (!prog || prog.toLowerCase().startsWith('detect') || ['none','unknown','off','unavailable'].includes(prog));
     const pRaw = num(V.progress);
-    const pct = FIN ? 100 : ACT ? Math.max(0, Math.min(100, pRaw || 0)) : 0;
+    let pct = FIN ? 100 : ACT ? Math.max(0, Math.min(100, pRaw || 0)) : 0;
     const elS = num(V.elapsed) || 0;
     const rem = num(V.remaining);
     const pw = num(V.power) || 0;
+    const doneW = Number.isFinite(parseFloat(V.done_watts)) ? parseFloat(V.done_watts) : 9;
+    const doneP = Number.isFinite(parseFloat(V.done_progress)) ? parseFloat(V.done_progress) : 95;
+    const QD = RUN && (pRaw || 0) >= doneP && pw < doneW;
+    if (QD) { col = '#4CAF50'; pct = 100; }
     const pe = ent(V.progress);
     const projE = pe && pe.attributes ? parseFloat(pe.attributes.projected_energy_kwh) : NaN;
     const heatW = Number.isFinite(parseFloat(V.heat_watts)) ? parseFloat(V.heat_watts) : 1000;
@@ -88,6 +95,7 @@ custom_fields:
     let status = 'Ready';
     if (ERR) status = 'Interrupted';
     else if (PAU) status = 'Paused';
+    else if (QD) status = 'Finished';
     else if (st === 'starting') status = 'Starting';
     else if (st === 'ending') status = 'Finishing';
     else if (RUN) status = heat ? 'Heating' : (elS < 300 ? 'Filling' : 'Washing');
@@ -96,7 +104,8 @@ custom_fields:
     if (ACT) title = detecting ? 'Detecting program…' : prog;
     else if (FIN) title = lastA.program || 'Wash complete';
     let sub = '';
-    if (ACT) sub = endAt ? Math.round(rem) + ' min left · ends ' + hhmm(endAt) : 'Estimating time…';
+    if (QD) sub = 'Ready to unload';
+    else if (ACT) sub = endAt ? Math.round(rem) + ' min left · ends ' + hhmm(endAt) : 'Estimating time…';
     else if (FIN) sub = 'Ready to unload' + (ended ? ' · finished ' + hhmm(ended) : '');
     else if (ERR) sub = 'Cycle stopped early';
     else sub = ended ? 'Last wash ' + dayLbl(ended) + ' · ' + (lastA.program || '–') : 'No washes recorded yet';
@@ -104,7 +113,7 @@ custom_fields:
     const imgRun = safeUrl(V.image_running), imgStill = safeUrl(V.image_still);
     let door = '';
     if (imgRun || imgStill) {
-      const src = RUN ? (imgRun || imgStill) : (imgStill || imgRun);
+      const src = RUN && !QD ? (imgRun || imgStill) : (imgStill || imgRun);
       door = '<img class="door' + (ACT || FIN ? '' : ' idle') + '" src="' + esc(src) + '" alt="">';
     } else {
       const cl = ACT ? ['#E8C547','#B8860B','#F3E3A6'] : ['#5f5a4a','#4a4638','#6e6a5c'];
@@ -118,7 +127,7 @@ custom_fields:
       '<circle cx="60" cy="60" r="52" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="6"/>' +
       (pct > 0 ? '<circle cx="60" cy="60" r="52" fill="none" stroke="' + col + '" stroke-width="6" stroke-linecap="round" stroke-dasharray="' + dash + ' ' + C.toFixed(1) + '" transform="rotate(-90 60 60)" class="glow"/>' : '') +
       (heat ? '<circle cx="60" cy="60" r="45.5" fill="none" stroke="#FF7A1A" stroke-width="2.5" class="pulse"/>' : '') +
-      '</svg>' + (ACT ? '<span class="pct">' + Math.round(pct) + '%</span>' : FIN ? '<span class="pct">Done</span>' : '');
+      '</svg>' + (ACT ? '<span class="pct">' + (QD ? 'Done' : Math.round(pct) + '%') + '</span>' : FIN ? '<span class="pct">Done</span>' : '');
     let curve = '';
     const ref = progE && progE.attributes ? progE.attributes.reference_profile : null;
     const pts = ref && Array.isArray(ref.points) ? ref.points.map((p) => [parseFloat(p[0]), parseFloat(p[1])]).filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])) : [];

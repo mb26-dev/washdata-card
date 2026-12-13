@@ -59,6 +59,7 @@ All options live under `variables`.
 | `image_still` | Image shown when paused, finished or idle |
 | `hide_maintenance` | Maintenance reminders to hide, e.g. `[descale]` |
 | `heat_watts` | Power in W above which the status shows Heating (default 1000) |
+| `done_watts` / `done_progress` | Show Done as soon as power drops below `done_watts` (default 9 W) at `done_progress` (default 95 %) or more, without waiting for WashData to close the cycle |
 
 Without images the card draws its own drum with tumbling laundry and water.
 

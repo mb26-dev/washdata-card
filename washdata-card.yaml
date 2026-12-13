@@ -1,0 +1,194 @@
+# WashData washer card for Home Assistant
+# Needs: WashData (github.com/3dg1luk43/ha_washdata) and button-card (HACS)
+# Set the entity IDs under "variables" to the ones of your WashData device.
+
+type: custom:button-card
+entity: sensor.washing_machine_state
+variables:
+  name: WASHING MACHINE
+  program: sensor.washing_machine_program
+  progress: sensor.washing_machine_progress
+  elapsed: sensor.washing_machine_elapsed_time
+  remaining: sensor.washing_machine_time_remaining
+  power: sensor.washing_machine_current_power
+  last_energy: sensor.washing_machine_last_cycle_energy
+  last_duration: sensor.washing_machine_last_cycle_duration
+  cycle_count: sensor.washing_machine_cycle_count
+  # optional: a binary_sensor that reports an overloaded plug, leave empty if you have none
+  overload: ""
+  # animated drum while running, still image otherwise; leave both empty for the drawn drum
+  image_running: https://cdn.jsdelivr.net/gh/mb26-dev/washdata-card@main/images/drum.gif
+  image_still: https://cdn.jsdelivr.net/gh/mb26-dev/washdata-card@main/images/drum-still.png
+  # maintenance reminders from WashData you do not want to see, e.g. [descale]
+  hide_maintenance: []
+  # power above this (W) counts as heating
+  heat_watts: 1000
+show_name: false
+show_icon: false
+show_state: false
+show_label: false
+triggers_update: all
+tap_action:
+  action: more-info
+grid_options:
+  columns: full
+styles:
+  card:
+    - background: linear-gradient(145deg, rgba(34,29,14,0.92), rgba(12,12,12,0.96))
+    - border: 1px solid rgba(255,215,0,0.28)
+    - border-radius: 18px
+    - padding: 16px
+    - box-shadow: 0 0 18px rgba(255,215,0,0.08)
+    - cursor: pointer
+  grid:
+    - grid-template-areas: '"body"'
+    - grid-template-columns: 1fr
+  custom_fields:
+    body:
+      - width: 100%
+custom_fields:
+  body: |
+    [[[
+    const V = variables || {};
+    const esc = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+    const safeUrl = (u) => { const s = String(u || '').trim(); return /^(https?:\/\/|\/)[^"'<>\s]*$/i.test(s) ? s : ''; };
+    const S = states;
+    const ent = (id) => (id && S[id]) ? S[id] : null;
+    const num = (id) => { const e = ent(id); const v = e ? parseFloat(e.state) : NaN; return Number.isFinite(v) ? v : null; };
+    const st = entity ? String(entity.state) : 'unknown';
+    const RUN = ['running','starting','ending'].includes(st);
+    const PAU = ['paused','user_paused'].includes(st);
+    const ACT = RUN || PAU;
+    const FIN = st === 'finished';
+    const ERR = ['interrupted','force_stopped'].includes(st);
+    const col = ERR ? '#F44336' : PAU ? '#FF9800' : FIN ? '#4CAF50' : ACT ? '#FFD700' : '#9E9E9E';
+    const progE = ent(V.program);
+    const last = ent(V.last_energy);
+    const lastA = last && last.attributes ? last.attributes : {};
+    const prog = ACT && progE ? String(progE.state) : '';
+    const detecting = ACT && (!prog || prog.toLowerCase().startsWith('detect') || ['none','unknown','off','unavailable'].includes(prog));
+    const pRaw = num(V.progress);
+    const pct = FIN ? 100 : ACT ? Math.max(0, Math.min(100, pRaw || 0)) : 0;
+    const elS = num(V.elapsed) || 0;
+    const rem = num(V.remaining);
+    const pw = num(V.power) || 0;
+    const pe = ent(V.progress);
+    const projE = pe && pe.attributes ? parseFloat(pe.attributes.projected_energy_kwh) : NaN;
+    const heatW = Number.isFinite(parseFloat(V.heat_watts)) ? parseFloat(V.heat_watts) : 1000;
+    const heat = ACT && pw > heatW;
+    const ov = ent(V.overload);
+    const hide = Array.isArray(V.hide_maintenance) ? V.hide_maintenance.map(String) : [];
+    const maint = entity && Array.isArray(entity.attributes.maintenance_due) ? entity.attributes.maintenance_due.filter((m) => !hide.includes(String(m))) : [];
+    const hhmm = (d) => d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+    const dayLbl = (d) => { const t = new Date(); const y = new Date(t); y.setDate(t.getDate() - 1); if (d.toDateString() === t.toDateString()) return 'today'; if (d.toDateString() === y.toDateString()) return 'yesterday'; return d.toLocaleDateString([], {day: 'numeric', month: 'short'}); };
+    const fmtMin = (m) => m < 60 ? Math.round(m) + ' min' : Math.floor(m / 60) + ' h ' + Math.round(m % 60) + ' min';
+    const endedRaw = lastA.ended_at ? new Date(lastA.ended_at) : null;
+    const ended = endedRaw && !isNaN(endedRaw.getTime()) ? endedRaw : null;
+    const endAt = rem != null ? new Date(Date.now() + rem * 60000) : null;
+    let status = 'Ready';
+    if (ERR) status = 'Interrupted';
+    else if (PAU) status = 'Paused';
+    else if (st === 'starting') status = 'Starting';
+    else if (st === 'ending') status = 'Finishing';
+    else if (RUN) status = heat ? 'Heating' : (elS < 300 ? 'Filling' : 'Washing');
+    else if (FIN) status = 'Finished';
+    let title = 'Washing Machine';
+    if (ACT) title = detecting ? 'Detecting program…' : prog;
+    else if (FIN) title = lastA.program || 'Wash complete';
+    let sub = '';
+    if (ACT) sub = endAt ? Math.round(rem) + ' min left · ends ' + hhmm(endAt) : 'Estimating time…';
+    else if (FIN) sub = 'Ready to unload' + (ended ? ' · finished ' + hhmm(ended) : '');
+    else if (ERR) sub = 'Cycle stopped early';
+    else sub = ended ? 'Last wash ' + dayLbl(ended) + ' · ' + (lastA.program || '–') : 'No washes recorded yet';
+    const R = 52, C = 2 * Math.PI * R, dash = (C * pct / 100).toFixed(1);
+    const imgRun = safeUrl(V.image_running), imgStill = safeUrl(V.image_still);
+    let door = '';
+    if (imgRun || imgStill) {
+      const src = RUN ? (imgRun || imgStill) : (imgStill || imgRun);
+      door = '<img class="door' + (ACT || FIN ? '' : ' idle') + '" src="' + esc(src) + '" alt="">';
+    } else {
+      const cl = ACT ? ['#E8C547','#B8860B','#F3E3A6'] : ['#5f5a4a','#4a4638','#6e6a5c'];
+      const spin = PAU ? '0s' : heat ? '7s' : '2.8s';
+      const water = ACT ? '<g class="wave"><path d="M-60 72 Q-45 66 -30 72 T0 72 T30 72 T60 72 T90 72 T120 72 T150 72 T180 72 V120 H-60 Z" fill="rgba(90,170,255,0.30)"/></g>' : '';
+      door = '<svg class="door" viewBox="0 0 120 120"><defs><radialGradient id="wdglass" cx="40%" cy="35%" r="75%"><stop offset="0" stop-color="rgba(255,255,255,0.22)"/><stop offset="0.55" stop-color="rgba(40,36,24,0.85)"/><stop offset="1" stop-color="rgba(0,0,0,0.95)"/></radialGradient><clipPath id="wddoor"><circle cx="60" cy="60" r="44"/></clipPath></defs>' +
+        '<circle cx="60" cy="60" r="58" fill="#17140c" stroke="rgba(255,215,0,0.35)" stroke-width="3"/><circle cx="60" cy="60" r="44" fill="url(#wdglass)"/>' +
+        '<g clip-path="url(#wddoor)">' + water + '<g class="spin" style="animation-duration:' + spin + '"><ellipse cx="60" cy="34" rx="14" ry="9" fill="' + cl[0] + '" opacity="0.85"/><ellipse cx="84" cy="70" rx="12" ry="8" fill="' + cl[1] + '" opacity="0.85"/><ellipse cx="40" cy="76" rx="13" ry="8" fill="' + cl[2] + '" opacity="0.7"/></g></g></svg>';
+    }
+    const drum = door + '<svg viewBox="0 0 120 120">' +
+      '<circle cx="60" cy="60" r="52" fill="none" stroke="rgba(255,255,255,0.08)" stroke-width="6"/>' +
+      (pct > 0 ? '<circle cx="60" cy="60" r="52" fill="none" stroke="' + col + '" stroke-width="6" stroke-linecap="round" stroke-dasharray="' + dash + ' ' + C.toFixed(1) + '" transform="rotate(-90 60 60)" class="glow"/>' : '') +
+      (heat ? '<circle cx="60" cy="60" r="45.5" fill="none" stroke="#FF7A1A" stroke-width="2.5" class="pulse"/>' : '') +
+      '</svg>' + (ACT ? '<span class="pct">' + Math.round(pct) + '%</span>' : FIN ? '<span class="pct">Done</span>' : '');
+    let curve = '';
+    const ref = progE && progE.attributes ? progE.attributes.reference_profile : null;
+    const pts = ref && Array.isArray(ref.points) ? ref.points.map((p) => [parseFloat(p[0]), parseFloat(p[1])]).filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])) : [];
+    const dur = ref && Number.isFinite(parseFloat(ref.duration_s)) ? parseFloat(ref.duration_s) : (pts.length ? pts[pts.length - 1][0] : 0);
+    if (ACT && !detecting && pts.length > 2 && dur > 0) {
+      const maxW = Math.max(1, ...pts.map((p) => p[1]));
+      const X = (t) => (Math.max(0, Math.min(1, t / dur)) * 300).toFixed(1);
+      const Y = (w) => (54 - Math.log1p(Math.max(0, w)) / Math.log1p(maxW) * 48).toFixed(1);
+      const line = pts.map((p, i) => (i ? 'L' : 'M') + X(p[0]) + ' ' + Y(p[1])).join(' ');
+      const area = line + ' L300 56 L0 56 Z';
+      const fx = (pct / 100 * 300).toFixed(1);
+      curve = '<div class="curve"><svg viewBox="0 0 300 56" preserveAspectRatio="none"><defs><linearGradient id="wdfill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + col + '" stop-opacity="0.55"/><stop offset="1" stop-color="' + col + '" stop-opacity="0"/></linearGradient><clipPath id="wddone"><rect x="0" y="0" width="' + fx + '" height="56"/></clipPath></defs>' +
+        '<path d="' + area + '" fill="rgba(255,255,255,0.04)"/><path d="' + line + '" fill="none" stroke="rgba(255,255,255,0.18)" stroke-width="1.2" vector-effect="non-scaling-stroke"/>' +
+        '<g clip-path="url(#wddone)"><path d="' + area + '" fill="url(#wdfill)"/><path d="' + line + '" fill="none" stroke="' + col + '" stroke-width="1.8" vector-effect="non-scaling-stroke"/></g>' +
+        '<line x1="' + fx + '" x2="' + fx + '" y1="0" y2="56" stroke="' + col + '" stroke-width="1" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/></svg>' +
+        '<div class="cap"><span>Expected power curve · ' + esc(prog) + '</span><span>' + (Number.isFinite(projE) ? '≈ ' + projE.toFixed(2) + ' kWh' : '') + '</span></div></div>';
+    }
+    const lastDur = num(V.last_duration);
+    const lastE = num(V.last_energy);
+    const count = num(V.cycle_count);
+    const tiles = ACT ? [
+      ['mdi:timer-outline', 'Elapsed', fmtMin(elS / 60)],
+      ['mdi:timer-sand', 'Remaining', rem != null ? Math.round(rem) + ' min' : '–'],
+      ['mdi:flag-checkered', 'Ends', endAt ? hhmm(endAt) : '–'],
+      ['mdi:flash', 'Power', Math.round(pw) + ' W']
+    ] : [
+      ['mdi:timer-check-outline', FIN ? 'Duration' : 'Last run', lastDur != null ? fmtMin(lastDur) : '–'],
+      ['mdi:lightning-bolt', 'Energy', lastE != null ? lastE.toFixed(2) + ' kWh' : '–'],
+      ['mdi:clock-end', 'Finished', ended ? hhmm(ended) : '–'],
+      ['mdi:counter', 'Washes', count != null ? String(Math.round(count)) : '–']
+    ];
+    const tileHtml = tiles.map((t) => '<div class="tile"><ha-icon icon="' + t[0] + '"></ha-icon><span class="tl">' + t[1] + '</span><span class="tv">' + esc(t[2]) + '</span></div>').join('');
+    const ML = {descale: 'Descale due', filter_clean: 'Clean filter', drum_clean: 'Clean drum', bearing_service: 'Bearing service'};
+    let chips = '';
+    if (ov && ov.state === 'on') chips += '<span class="pill bad"><ha-icon icon="mdi:alert"></ha-icon>Overload</span>';
+    maint.forEach((m) => { chips += '<span class="pill warn"><ha-icon icon="mdi:wrench-outline"></ha-icon>' + esc(ML[m] || String(m).replace(/_/g, ' ')) + '</span>'; });
+    return '<div class="wd" style="--c:' + col + '"><div class="top"><div class="drum">' + drum + '</div><div class="info"><div class="eyebrow">' + esc(V.name || 'WASHING MACHINE') + '</div><div class="title">' + esc(title) + '</div><div class="sub">' + esc(sub) + '</div><div class="pills"><span class="pill main">' + status + '</span>' + chips + '</div></div></div>' + curve + '<div class="stats">' + tileHtml + '</div></div>';
+    ]]]
+extra_styles: |
+  .wd{container-type:inline-size;display:flex;flex-direction:column;gap:14px;width:100%;text-align:left;box-sizing:border-box}
+  .top{display:flex;align-items:center;gap:16px}
+  .drum{position:relative;flex:0 0 128px;width:128px;height:128px}
+  .drum svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+  .drum .door{position:absolute;left:13.3%;top:13.3%;width:73.4%;height:73.4%;border-radius:50%;object-fit:cover}
+  .drum .door.idle{filter:grayscale(0.7) brightness(0.65)}
+  .info{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+  .eyebrow{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;letter-spacing:2px;color:rgba(255,215,0,0.7);font-weight:600}
+  .title{font-size:20px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sub{font-size:13px;color:rgba(255,255,255,0.65)}
+  .pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+  .pill{display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--c);border:1px solid var(--c);background:rgba(255,215,0,0.06)}
+  .pill.main{background:var(--c);color:#111;border-color:var(--c)}
+  .pill.warn{--c:#FFB300;background:rgba(255,179,0,0.08);font-weight:600;letter-spacing:0.5px}
+  .pill.bad{--c:#F44336}
+  .pill ha-icon{--mdc-icon-size:13px;margin-right:4px}
+  .pct{position:absolute;left:50%;bottom:-4px;transform:translateX(-50%);padding:2px 10px;border-radius:999px;background:var(--c);color:#111;font-size:12px;font-weight:800;letter-spacing:0.5px;box-shadow:0 0 8px var(--c);white-space:nowrap;line-height:1.4}
+  .curve{display:flex;flex-direction:column;gap:4px}
+  .curve svg{width:100%;height:64px;display:block}
+  .cap{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:rgba(255,255,255,0.5)}
+  .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+  .tile{background:rgba(255,215,0,0.05);border:1px solid rgba(255,215,0,0.18);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:2px;min-width:0}
+  .tile ha-icon{--mdc-icon-size:18px;color:#FFD700;align-self:flex-start;margin-bottom:2px}
+  .tl{font-size:11px;color:rgba(255,255,255,0.55)}
+  .tv{font-size:15px;font-weight:700;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .glow{filter:drop-shadow(0 0 5px var(--c))}
+  .spin{transform-origin:60px 60px;animation:wd-spin 2.8s linear infinite}
+  .wave{animation:wd-wave 3.2s linear infinite}
+  .pulse{animation:wd-pulse 1.6s ease-in-out infinite}
+  @keyframes wd-spin{to{transform:rotate(360deg)}}
+  @keyframes wd-wave{from{transform:translateX(0)}to{transform:translateX(60px)}}
+  @keyframes wd-pulse{0%,100%{opacity:0.3}50%{opacity:0.95}}
+  @container (max-width:380px){.drum{flex-basis:104px;width:104px;height:104px}.top{gap:12px}.title{font-size:18px}.tile{padding:8px}.tv{font-size:14px}}
+  @media (max-width:420px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
